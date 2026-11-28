@@ -1,0 +1,183 @@
+name: Sync Action & Update Release
+
+on:
+  repository_dispatch:
+    types: [verity_core_updated]
+  schedule:
+    - cron: "20 6 * * *"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump mode (auto, patch, minor, or sync-only)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - sync-only
+
+concurrency:
+  group: sync-and-release
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync action.yml & docs from verityredteam-free
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      core_version: ${{ steps.sync.outputs.core_version }}
+      head_sha: ${{ steps.sync.outputs.head_sha }}
+    steps:
+      - name: Checkout verity-scan-action
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          path: action-repo
+
+      - name: Checkout upstream verityredteam-free
+        uses: actions/checkout@v5
+        with:
+          repository: JMartynov/verityredteam-free
+          ref: main
+          path: upstream-free
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Sync action.yml and README pre-commit rev
+        id: sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          CORE_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("upstream-free/pyproject.toml", "rb"))["project"]["version"])')"
+          cp upstream-free/action.yml action-repo/action.yml
+
+          CORE_VERSION="$CORE_VERSION" python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          core_version = os.environ["CORE_VERSION"]
+          readme = Path("action-repo/README.md")
+          text = readme.read_text(encoding="utf-8")
+          updated = re.sub(r"(rev:\s*v)\d+\.\d+\.\d+", rf"\g<1>{core_version}", text)
+          if updated != text:
+              readme.write_text(updated, encoding="utf-8")
+          PY
+
+          uv run --with pyyaml python -c "import yaml; data = yaml.safe_load(open('action-repo/action.yml', encoding='utf-8')); assert isinstance(data, dict) and 'runs' in data, 'Invalid action.yml'"
+
+          cd action-repo
+          if [ -n "$(git status --porcelain action.yml README.md)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add action.yml README.md
+            git commit -m "chore(sync): sync action.yml & docs with verity-redteam-core v${CORE_VERSION}"
+            git push origin main
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No upstream action.yml or README.md changes detected for verity-redteam-core v${CORE_VERSION}"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "core_version=${CORE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  verify-and-release:
+    name: Verify E2E Action Workflows
+    needs: sync
+    uses: ./.github/workflows/test_action.yml
+    with:
+      ref: ${{ needs.sync.outputs.head_sha }}
+    permissions:
+      contents: read
+      security-events: write
+
+  tag-and-release:
+    name: Tag & Publish GitHub Release
+    needs: [sync, verify-and-release]
+    if: ${{ needs.sync.outputs.changed == 'true' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout verity-scan-action
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.sync.outputs.head_sha }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Update release tags and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGED: ${{ needs.sync.outputs.changed }}
+          CORE_VERSION: ${{ needs.sync.outputs.core_version }}
+          BUMP_INPUT: ${{ inputs.bump || 'auto' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --tags --force
+
+          LATEST_TAG="$(git tag -l 'v1.*.*' --sort=-v:refname | head -n 1)"
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v1.0.0"
+          fi
+
+          SHOULD_BUMP="false"
+          if [ "$BUMP_INPUT" = "patch" ] || [ "$BUMP_INPUT" = "minor" ]; then
+            SHOULD_BUMP="true"
+          elif [ "$CHANGED" = "true" ] && [ "$BUMP_INPUT" != "sync-only" ]; then
+            SHOULD_BUMP="true"
+          fi
+
+          if [ "$SHOULD_BUMP" = "true" ]; then
+            BASE_VER="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE_VER"
+            if [ "$BUMP_INPUT" = "minor" ]; then
+              NEW_TAG="v${MAJOR}.$((MINOR + 1)).0"
+            else
+              NEW_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+            fi
+            git tag -a "$NEW_TAG" -m "Release ${NEW_TAG} (verity-redteam-core v${CORE_VERSION})"
+            git push origin "refs/tags/${NEW_TAG}"
+            git tag -fa v1 -m "Floating v1 -> ${NEW_TAG}" "$NEW_TAG"
+            git push origin refs/tags/v1 --force
+            gh release create "$NEW_TAG" \
+              --title "${NEW_TAG} — Synced with verity-redteam-core v${CORE_VERSION}" \
+              --notes "Synced with \`verity-redteam-core v${CORE_VERSION}\`." \
+              --generate-notes
+          else
+            TARGET_COMMIT="$(git rev-list -n 1 "$LATEST_TAG")"
+            CURRENT_V1="$(git rev-list -n 1 v1 2>/dev/null || true)"
+            if [ "$CURRENT_V1" != "$TARGET_COMMIT" ]; then
+              git tag -fa v1 -m "Floating v1 -> ${LATEST_TAG}" "$LATEST_TAG"
+              git push origin refs/tags/v1 --force
+            fi
+            if gh release view "$LATEST_TAG" >/dev/null 2>&1; then
+              BODY="$(gh release view "$LATEST_TAG" --json body -q .body || true)"
+              if ! echo "$BODY" | grep -q "verity-redteam-core v${CORE_VERSION}"; then
+                NEW_BODY="${BODY}"$'\n\n'"Synced with \`verity-redteam-core v${CORE_VERSION}\`."
+                gh release edit "$LATEST_TAG" --notes "$NEW_BODY"
+              else
+                echo "Release ${LATEST_TAG} already documents verity-redteam-core v${CORE_VERSION}."
+              fi
+            else
+              gh release create "$LATEST_TAG" \
+                --title "${LATEST_TAG} — Synced with verity-redteam-core v${CORE_VERSION}" \
+                --notes "Synced with \`verity-redteam-core v${CORE_VERSION}\`." \
+                --generate-notes
+            fi
+          fi
