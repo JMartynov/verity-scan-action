@@ -46,12 +46,12 @@ jobs:
         run: |
           set -euo pipefail
           test "${{ steps.verity.outputs.has-critical-or-high }}" = "false"
-          test -s "${GITHUB_STEP_SUMMARY}"
+          test "${{ steps.verity.outputs.exit-code }}" = "0"
+          test -s "${{ steps.verity.outputs.json-file }}"
           test -z "$(git status --porcelain)"
 
   vulnerable-scan:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           test "${{ steps.verity.outputs.has-critical-or-high }}" = "true"
           test "${{ steps.verity.outputs.exit-code }}" = "1"
-          test -s "${GITHUB_STEP_SUMMARY}"
+          test -s "${{ steps.verity.outputs.json-file }}"
 
   sarif-validation:
     runs-on: ubuntu-latest
@@ -104,9 +104,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s "${GITHUB_STEP_SUMMARY}"
           test "${{ steps.verity.outputs.sarif-generated }}" = "false"
-          test -f "${{ steps.verity.outputs.json-file }}"
+          test -s "${{ steps.verity.outputs.json-file }}"
           echo "sarif-generated=${{ steps.verity.outputs.sarif-generated }}"
 
   offline-scan:
@@ -134,7 +133,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s "${GITHUB_STEP_SUMMARY}"
+          test "${{ steps.verity.outputs.exit-code }}" = "0"
+          test -s "${{ steps.verity.outputs.json-file }}"
           test -z "$(git status --porcelain)"
 
   diff-pr-scan:
@@ -165,5 +165,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s "${GITHUB_STEP_SUMMARY}"
+          test "${{ steps.verity.outputs.exit-code }}" = "0"
+          test -s "${{ steps.verity.outputs.json-file }}"
           test -z "$(git status --porcelain)"
