@@ -130,7 +130,7 @@ Shift left by running the same deterministic checks locally before committing vi
 ```yaml
 repos:
   - repo: https://github.com/JMartynov/verityredteam-free
-    rev: v0.4.6
+    rev: v0.5.0
     hooks:
       # Scan staged Python, JSON, and YAML files offline
       - id: verity-scan
