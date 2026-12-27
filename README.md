@@ -62,11 +62,11 @@ steps:
       fail-on-severity: HIGH
 ```
 
-### Enterprise SARIF v2.1.0 Upload `[Pro]`
+### OASIS SARIF v2.1.0 Upload
 
-Open-Core Free (`verity-redteam-core`) generates JSON reports, `$GITHUB_STEP_SUMMARY` Markdown tables, and deterministic exit-code gating out of the box.
+Open-Core Free (`verity-redteam-core`) generates single-repo OASIS SARIF v2.1.0 reports (`verity-results.sarif`, `sarif-generated: "true"`), JSON reports, `$GITHUB_STEP_SUMMARY` Markdown tables, and deterministic exit-code gating out of the box (no `verity-pro` required). Enterprise, fleet-wide, and AIVSS exports remain Pro features.
 
-When **`verity-pro`** is installed via `extra-packages`, the action automatically detects the Pro SARIF exporter, generates `verity-results.sarif` (`sarif-generated: "true"`), and uploads it to **GitHub Code Scanning** using `github/codeql-action/upload-sarif@v3` (when `upload-sarif: "true"` and `security-events: write` permission is granted):
+When `upload-sarif: "true"` and `security-events: write` permission is granted, the action uploads `verity-results.sarif` to **GitHub Code Scanning** using `github/codeql-action/upload-sarif@v4`:
 
 ```yaml
 permissions:
@@ -80,7 +80,6 @@ jobs:
       - uses: actions/checkout@v5
       - uses: JMartynov/verity-scan-action@v1
         with:
-          extra-packages: "verity-pro"
           upload-sarif: "true"
           sarif-category: "verity-mcp-scan"
 ```
@@ -98,7 +97,7 @@ jobs:
 | `offline` | Run in offline mode (use cached snapshots only). | `false` | `'false'` |
 | `live-probe` | Actively probe configured MCP servers (opt-in). | `false` | `'false'` |
 | `explain` | Opt-in plain-English finding triage rationale via `verity scan --explain` (requires `verity-pro` in `extra-packages`). | `false` | `'false'` |
-| `upload-sarif` | Upload SARIF to GitHub Code Scanning (requires Pro SARIF exporter). | `false` | `'true'` |
+| `upload-sarif` | Upload OASIS SARIF v2.1.0 to GitHub Code Scanning (single-repo export runs in Free; no `verity-pro` required). | `false` | `'true'` |
 | `sarif-category` | SARIF category label. | `false` | `'verity-mcp-scan'` |
 | `diff-pr` | Only report findings introduced by this PR. | `false` | `'false'` |
 | `version` | Verity version to install (`'latest'`, `'local'`, or explicit version). | `false` | `'latest'` |
@@ -116,7 +115,7 @@ jobs:
 | `critical-count` | Number of `CRITICAL` findings. |
 | `high-count` | Number of `HIGH` findings. |
 | `has-critical-or-high` | Whether any `CRITICAL` or `HIGH` finding exists (`'true'` / `'false'`). |
-| `sarif-file` | Path to the generated SARIF file (empty when no Pro exporter). |
+| `sarif-file` | Path to the generated OASIS SARIF v2.1.0 file. |
 | `json-file` | Path to the raw JSON scan report. |
 | `sarif-generated` | Whether SARIF was actually emitted (`'true'` / `'false'`). |
 | `exit-code` | Computed exit code for the run (`0` or `1`). |
